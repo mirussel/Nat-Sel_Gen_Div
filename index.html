@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Natural Selection and the Preservation of Genetic Diversity</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body { font-family: Arial, sans-serif; max-width: 900px; margin: auto; padding: 20px; }
+    .controls { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 16px; }
+    label { display: flex; justify-content: space-between; align-items: center; }
+    input[type=number] { width: 100px; }
+    .row { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; }
+    .hint { font-size: 0.9em; color: #444; }
+    canvas { margin-top: 20px; }
+  </style>
+</head>
+<body>
+  <h1>Natural Selection and the Preservation of Genetic Diversity</h1>
+  <p>
+    This simulation models a discrete-generation Wright–Fisher process with viability selection.
+    Students set <b>fitnesses</b> (w<sub>AA</sub>, w<sub>Aa</sub>, w<sub>aa</sub>) and
+    <b>initial genotype counts</b>.
+  </p>
+
+  <div class="controls">
+    <label>Fitness (w<sub>AA</sub>): <input type="number" id="wAA" value="1" step="0.01" min="0" max="2"></label>
+    <label>Fitness (w<sub>Aa</sub>): <input type="number" id="wAa" value="1" step="0.01" min="0" max="2"></label>
+    <label>Fitness (w<sub>aa</sub>): <input type="number" id="waa" value="1" step="0.01" min="0" max="2"></label>
+    <label>Generations: <input type="number" id="generations" value="200" step="1" min="1" max="1000"></label>
+    <label>Initial #AA: <input type="number" id="nAA" value="25" step="1" min="0"></label>
+    <label>Initial #Aa: <input type="number" id="nAa" value="50" step="1" min="0"></label>
+    <label>Initial #aa: <input type="number" id="naa" value="25" step="1" min="0"></label>
+    <div class="row">
+      <!-- Drift checkbox removed -->
+      <label style="gap:8px;">
+        <input type="checkbox" id="showGenotypes">
+        Show genotype frequencies
+      </label>
+      <button onclick="runSimulation()">Run Simulation</button>
+      <span class="hint">Population size N is the sum of initial counts.</span>
+    </div>
+  </div>
+
+  <canvas id="chart" width="850" height="420"></canvas>
+
+  <script>
+    let chart;
+
+    function rbinom(n, p) {
+      if (p <= 0) return 0;
+      if (p >= 1) return n;
+      if (n < 30) {
+        let k = 0; for (let i = 0; i < n; i++) { if (Math.random() < p) k++; } return k;
+      }
+      const mean = n * p;
+      const sd = Math.sqrt(n * p * (1 - p));
+      let u1 = Math.random(); let u2 = Math.random();
+      let z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
+      let x = Math.round(mean + sd * z);
+      if (x < 0) x = 0; if (x > n) x = n;
+      return x;
+    }
+
+    function rmultinom(n, probs) {
+      let k = probs.length;
+      let counts = new Array(k).fill(0);
+      let remaining = n;
+      let cumProb = 1;
+      for (let i = 0; i < k - 1; i++) {
+        let pi = probs[i] / cumProb;
+        let xi = rbinom(remaining, pi);
+        counts[i] = xi;
+        remaining -= xi;
+        cumProb -= probs[i];
+      }
+      counts[k - 1] = remaining;
+      return counts;
+    }
+
+    function runSimulation() {
+      const wAA = parseFloat(document.getElementById("wAA").value);
+      const wAa = parseFloat(document.getElementById("wAa").value);
+      const waa = parseFloat(document.getElementById("waa").value);
+      const generations = parseInt(document.getElementById("generations").value);
+
+      const doDrift = true;  // always stochastic sampling
+      const showGenotypes = document.getElementById("showGenotypes").checked;
+
+      let nAA = Math.max(0, parseInt(document.getElementById("nAA").value));
+      let nAa = Math.max(0, parseInt(document.getElementById("nAa").value));
+      let naa = Math.max(0, parseInt(document.getElementById("naa").value));
+      let N = nAA + nAa + naa;
+      if (N === 0) { alert("Total population size (N) must be > 0."); return; }
+
+      let freqAA = [], freqAa = [], freqaA = [], alleleP = [], alleleQ = [], gen = [];
+
+      for (let t = 0; t <= generations; t++) {
+        let fAA = nAA / N;
+        let fAa = nAa / N;
+        let faa = naa / N;
+
+        freqAA.push(fAA);
+        freqAa.push(fAa);
+        freqaA.push(faa);
+        let p_current = fAA + 0.5 * fAa;
+        alleleP.push(p_current);
+        alleleQ.push(1 - p_current);
+        gen.push(t);
+
+        let wBar = fAA * wAA + fAa * wAa + faa * waa;
+        if (wBar === 0) { alert("Mean fitness is 0. Increase at least one fitness value."); return; }
+        let fAA_sel = (fAA * wAA) / wBar;
+        let fAa_sel = (fAa * wAa) / wBar;
+        let faa_sel = (faa * waa) / wBar;
+
+        let p_sel = fAA_sel + 0.5 * fAa_sel;
+
+        // Always use drift
+        let kA = rbinom(2 * N, p_sel);
+        let p_next = kA / (2 * N);
+        let probs = [p_next * p_next, 2 * p_next * (1 - p_next), (1 - p_next) * (1 - p_next)];
+        [nAA, nAa, naa] = rmultinom(N, probs);
+      }
+
+      if (chart) chart.destroy();
+      const ctx = document.getElementById("chart");
+
+      let datasets = [];
+      if (showGenotypes) {
+        datasets.push(
+          { label: 'AA', data: freqAA, borderColor: 'red', fill: false },
+          { label: 'Aa', data: freqAa, borderColor: 'blue', fill: false },
+          { label: 'aa', data: freqaA, borderColor: 'green', fill: false }
+        );
+      }
+      datasets.push(
+        { label: 'Allele A (p)', data: alleleP, borderColor: 'black', borderDash: [5,5], fill: false },
+        { label: 'Allele a (q)', data: alleleQ, borderColor: 'gray', borderDash: [5,5], fill: false }
+      );
+
+      chart = new Chart(ctx, {
+        type: 'line',
+        data: { labels: gen, datasets: datasets },
+        options: {
+          responsive: true,
+          interaction: { mode: 'nearest', intersect: false },
+          plugins: {
+            tooltip: { callbacks: { label: (ctx) => `${ctx.dataset.label}: ${ctx.parsed.y.toFixed(3)}` } },
+            legend: { position: 'bottom' }
+          },
+          scales: {
+            y: { beginAtZero: true, max: 1, title: { display: true, text: 'Frequency' } },
+            x: { title: { display: true, text: 'Generations' } }
+          }
+        }
+      });
+    }
+  </script>
+</body>
+</html>
